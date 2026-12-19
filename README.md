@@ -21,6 +21,10 @@ We got tired of bloated, soulless tools. We built Shark3 for people who actually
 ## 🚀 What it actually does (The real features)
 
 *   🎚️ **A Real Equalizer (EQ):** Forget basic EQs. You get total control here. Tweak the lows, highs, and mids, and watch the real-time visual feedback. Shape your sound however you want—whether you're editing a video or just vibing to a track.
+*   📺 **YouTube Built In:** Browse the Discover feed with category chips (Mixes, Funk, Sertanejo, Gospel, Pagode, Rock, Pop, Hip Hop, MPB, Forró and more), open playlists and channels, and jump to YouTube in your browser whenever you want.
+*   🔎 **Search That Actually Filters:** Search YouTube right from the app and narrow results by type (videos, Shorts, channels, playlists, movies), duration, upload date and features like Live, 4K, HD, CC, Creative Commons, 360°, VR180, 3D, HDR and more. Sort by relevance or popularity.
+*   🎧 **Built-in Player:** Watch or listen without leaving Shark3. Choose audio-only or video quality, switch between the mini-player and the full player, manage a queue with shuffle and repeat, set a sleep timer, go fullscreen, and download what's playing in one click.
+*   📥 **Download Manager:** Paste any video, playlist or Mix link and save it as MP3, M4A (AAC), Opus, OGG, FLAC, WAV or the original stream, at the bitrate you pick. Downloads run in a queue with live progress, filtering by title or channel, duplicate handling (rename, skip or replace), clean file names, embedded covers and tags, and a live log.
 *   🌑 **Minimalist Design (Always Dark Mode):** A clean, modern, no-nonsense interface. Your eyes will thank you after an 8-hour shift in front of the screen.
 *   ⚡ **Lightweight & Fast:** Shark3 won't fry your machine. It's optimized to open instantly and won't eat up the resources you need for other tasks.
 *   🛡️ **Total Privacy:** Zero telemetry, zero tracking. Nobody here is watching what you do. What's yours stays on your PC.
@@ -35,11 +39,23 @@ We got tired of bloated, soulless tools. We built Shark3 for people who actually
     <img src="assets/layout.png" alt="Shark3 Main Layout" width="48%" style="border-radius: 8px; border: 1px solid #333;" />
   </a>
   &nbsp;&nbsp;
+  <a href="assets/youtube.png">
+    <img src="assets/youtube.png" alt="Shark3 YouTube Discover" width="48%" style="border-radius: 8px; border: 1px solid #333;" />
+  </a>
+  <br><br>
+  <a href="assets/youtube_search.png">
+    <img src="assets/youtube_search.png" alt="Shark3 YouTube Search" width="48%" style="border-radius: 8px; border: 1px solid #333;" />
+  </a>
+  &nbsp;&nbsp;
+  <a href="assets/youtube_filters.png">
+    <img src="assets/youtube_filters.png" alt="Shark3 YouTube Search Filters" width="48%" style="border-radius: 8px; border: 1px solid #333;" />
+  </a>
+  <br><br>
   <a href="assets/EQ.png">
     <img src="assets/EQ.png" alt="Shark3 Advanced EQ" width="48%" style="border-radius: 8px; border: 1px solid #333;" />
   </a>
   <br>
-  <sub>Main Layout &nbsp;•&nbsp; Advanced Equalizer</sub>
+  <sub>Main Layout &nbsp;•&nbsp; YouTube Discover &nbsp;•&nbsp; YouTube Search &nbsp;•&nbsp; Search Filters &nbsp;•&nbsp; Advanced Equalizer</sub>
 </div>
 
 ---
@@ -59,6 +75,8 @@ The latest version is always available in the **Releases** tab.
 ## 🛠️ Under the hood
 
 *   **Language:** Python
+*   **Interface:** PySide6 (Qt for Python)
+*   **Media Engine:** yt-dlp + FFmpeg
 *   **Packaging:** PyInstaller
 *   **Installer:** Inno Setup
 
