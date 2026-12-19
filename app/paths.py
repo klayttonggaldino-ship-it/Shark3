@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "Shark3"  # nome provisório: troque aqui, em build.spec e em installer.iss
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
 FROZEN = bool(getattr(sys, "frozen", False))
 

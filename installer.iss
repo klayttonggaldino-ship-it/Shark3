@@ -1,6 +1,6 @@
 ; Inno Setup 6.3+  —  compile com: ISCC.exe installer.iss  (o build.bat faz isso se o Inno estiver instalado)
 #define MyAppName "Shark3"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Shark3"
 
 [Setup]
