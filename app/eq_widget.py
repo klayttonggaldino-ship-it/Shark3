@@ -11,9 +11,10 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QGridLayout
 
 from . import audio
 from .config import DEFAULT_EQ_BANDS
+from .i18n import tr
 
 F_MIN, F_MAX, G_RANGE = 20.0, 20000.0, 18.0
-BAND_COLORS = ["#ff4d8d", "#ffb454", "#4cd98a", "#54c7ff", "#a78bfa", "#ff7ad9"]
+BAND_COLORS = ["#9342d9", "#c9a6ff", "#7048e8", "#b197fc", "#7b2cbf", "#d0bfff"]
 FREQ_GRID = [(20, "20"), (50, "50"), (100, "100"), (200, "200"), (500, "500"), (1000, "1k"),
              (2000, "2k"), (5000, "5k"), (10000, "10k"), (20000, "20k")]
 
@@ -41,8 +42,8 @@ class EqWidget(QWidget):
         self._freqs = [F_MIN * (F_MAX / F_MIN) ** (i / 239) for i in range(240)]
         self.setMouseTracking(True)
         self.setMinimumHeight(230)
-        self.setToolTip("Arraste os pontos (frequência e ganho) · Roda do mouse: largura da banda (Q) · "
-                        "Duplo clique: ligar/desligar a banda")
+        self.setToolTip(tr("Arraste os pontos (frequência e ganho) · Roda do mouse: largura da banda (Q) · "
+                           "Duplo clique: ligar/desligar a banda"))
         self._recompute()
 
     # ---- API
@@ -99,7 +100,7 @@ class EqWidget(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = self._plot()
         p.setPen(QPen(QColor("#2f2f32"), 1))
-        p.setBrush(QColor("#161618"))
+        p.setBrush(QColor("#191919"))
         p.drawRoundedRect(r.adjusted(-6, -6, 6, 6), 10, 10)
 
         small = QFont(self.font())
@@ -133,16 +134,16 @@ class EqWidget(QWidget):
         fill.lineTo(self._fx(self._freqs[0], r), y0)
         fill.closeSubpath()
         grad = QLinearGradient(0, r.top(), 0, r.bottom())
-        grad.setColorAt(0.0, QColor(255, 77, 141, 90))
-        grad.setColorAt(0.5, QColor(255, 77, 141, 18))
-        grad.setColorAt(1.0, QColor(255, 77, 141, 90))
+        grad.setColorAt(0.0, QColor(123, 44, 191, 90))
+        grad.setColorAt(0.5, QColor(123, 44, 191, 18))
+        grad.setColorAt(1.0, QColor(123, 44, 191, 90))
         p.fillPath(fill, grad)
         if self._sel_curve:
             c = QColor(BAND_COLORS[self.sel])
             c.setAlpha(120)
             p.setPen(QPen(c, 1.4, Qt.PenStyle.DashLine))
             p.drawPath(build(self._sel_curve))
-        p.setPen(QPen(QColor("#ff4d8d"), 2.4))
+        p.setPen(QPen(QColor("#9342d9"), 2.4))
         p.drawPath(total)
 
         for i, b in enumerate(self.bands):
@@ -157,13 +158,13 @@ class EqWidget(QWidget):
                 p.setBrush(halo)
                 p.drawEllipse(pt, radius + 5, radius + 5)
             if on:
-                p.setPen(QPen(QColor("#161618"), 2))
+                p.setPen(QPen(QColor("#141414"), 2))
                 p.setBrush(col)
             else:
                 p.setPen(QPen(QColor("#6a6a70"), 2))
-                p.setBrush(QColor("#161618"))
+                p.setBrush(QColor("#141414"))
             p.drawEllipse(pt, radius, radius)
-            p.setPen(QColor("#161618") if on else QColor("#8a8a90"))
+            p.setPen(QColor("#141414") if on else QColor("#8a8a90"))
             nf = QFont(small)
             nf.setBold(True)
             nf.setPointSizeF(7.5)
@@ -242,10 +243,13 @@ class EqPanel(QWidget):
 
         top = QHBoxLayout()
         self.preset = QComboBox()
-        self.preset.addItem("Presets…")
-        self.preset.addItems(PRESETS.keys())
-        reset = QPushButton("Resetar")
-        top.addWidget(QLabel("Equalizador"))
+        self.preset.addItem(tr("Presets…"), "")
+        for key in PRESETS:
+            self.preset.addItem(tr(key), key)
+        reset = QPushButton(tr("Resetar"))
+        title = QLabel(tr("Equalizador"))
+        title.setObjectName("sectionTitle")
+        top.addWidget(title)
         top.addStretch(1)
         top.addWidget(self.preset)
         top.addWidget(reset)
@@ -254,14 +258,14 @@ class EqPanel(QWidget):
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(8)
-        self.lbl = QLabel("Banda 1")
+        self.lbl = QLabel(tr("Banda {i}").format(i=1))
         self.type = QComboBox()
         for key, label in audio.EQ_TYPES:
-            self.type.addItem(label, key)
+            self.type.addItem(tr(label), key)
         self.freq = QDoubleSpinBox(); self.freq.setRange(F_MIN, F_MAX); self.freq.setDecimals(0); self.freq.setSuffix(" Hz")
         self.gain = QDoubleSpinBox(); self.gain.setRange(-G_RANGE, G_RANGE); self.gain.setSingleStep(0.5); self.gain.setSuffix(" dB")
         self.q = QDoubleSpinBox(); self.q.setRange(0.2, 12.0); self.q.setSingleStep(0.1); self.q.setPrefix("Q ")
-        self.on = QCheckBox("Ativa")
+        self.on = QCheckBox(tr("Ativa"))
         for w in (self.type, self.freq, self.gain, self.q):
             w.setMinimumWidth(0)
         grid.addWidget(self.lbl, 0, 0)
@@ -297,7 +301,7 @@ class EqPanel(QWidget):
     def _load_band(self, i: int) -> None:
         b = self.eq.bands[i]
         self._busy = True
-        self.lbl.setText(f"Banda {i + 1}")
+        self.lbl.setText(tr("Banda {i}").format(i=i + 1))
         self.type.setCurrentIndex(max(0, self.type.findData(b["type"])))
         self.freq.setValue(b["freq"])
         self.gain.setValue(b["gain"])
@@ -314,7 +318,7 @@ class EqPanel(QWidget):
             self.gain.setEnabled(kw["type"] in audio.GAIN_TYPES)
 
     def _apply_preset(self, idx: int) -> None:
-        name = self.preset.itemText(idx)
+        name = self.preset.itemData(idx)
         if name not in PRESETS:
             return
         bands = [{"type": t, "freq": float(f), "gain": float(g), "q": float(q), "on": True} for t, f, g, q in PRESETS[name]]

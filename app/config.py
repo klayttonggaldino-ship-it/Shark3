@@ -1,4 +1,4 @@
-"""Configurações do usuário (JSON em ~/.ytmusic_downloader/config.json)."""
+"""Configurações do usuário (JSON em ~/.shark3/config.json)."""
 from __future__ import annotations
 
 import copy
@@ -19,6 +19,7 @@ DEFAULT_EQ_BANDS = [
 ]
 
 DEFAULTS: dict = {
+    "language": "",           # "", pt, en, es, fr, de, it ("" = detectar na 1ª execução)
     "download_dir": str(Path.home() / "Music" / APP_NAME),
     "format": "mp3",           # mp3 | m4a | opus | ogg | flac | wav | best
     "quality": "192",          # kbps, "v0/v2/v4" (MP3 VBR) ou "" (sem perdas/original)
@@ -67,7 +68,7 @@ class Config:
             self.data["eq_bands"] = copy.deepcopy(DEFAULT_EQ_BANDS)
 
     def save(self) -> None:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(tmp, self.path)

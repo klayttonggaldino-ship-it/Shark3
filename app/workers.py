@@ -238,6 +238,7 @@ def extract(url: str, cfg: dict, mode: str = "auto", limit: int = 0) -> dict:
         raise RuntimeError("Não foi possível identificar o vídeo.")
     entry["thumb"] = f"https://i.ytimg.com/vi/{entry['video_id']}/mqdefault.jpg"
     if kind == "mix":
+        entry["index"] = 1  # o vídeo do link é a 1ª faixa do Mix (Mix começa em 1, não em 0)
         return {"kind": "mix", "title": f"Mix: {entry['title']}", "url": mix_url_from(url), "entries": [entry]}
     return {"kind": "video", "title": entry["title"], "url": url, "entries": [entry]}
 
@@ -277,7 +278,7 @@ def plan_output(item: dict, cfg: dict) -> dict:
     if cfg.get("name_style") == "artist_title" and artist and not title.lower().startswith(artist.lower()):
         stem = f"{artist} - {title}"
     idx = int(item.get("index") or 0)
-    if cfg.get("number_prefix", True) and item.get("group_kind") == "playlist" and idx > 0:
+    if cfg.get("number_prefix", True) and item.get("group_kind") in ("playlist", "mix") and idx > 0:
         width = max(2, len(str(int(item.get("group_total") or idx))))
         stem = f"{idx:0{width}d} - {stem}"
     max_len = max(40, min(150, 235 - len(str(out_dir))))  # margem para o limite de 260 do Windows

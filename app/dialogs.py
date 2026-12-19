@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
 
 from . import audio
 from .eq_widget import EqPanel
+from .i18n import LANGUAGES, detect_system_language, tr
 from .paths import DATA_DIR
 
 
@@ -20,13 +21,15 @@ from .paths import DATA_DIR
 class SelectionDialog(QDialog):
     def __init__(self, title: str, subtitle: str, entries: list[dict], parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Selecionar faixas")
+        self.setWindowTitle(tr("Selecionar faixas"))
         screen = self.screen().availableGeometry() if self.screen() else None
         w, h = (min(820, int(screen.width() * 0.92)), min(640, int(screen.height() * 0.85))) if screen else (820, 640)
         self.resize(w, h)
         self.entries = entries
 
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(10)
         head = QLabel(title)
         head.setObjectName("title")
         head.setWordWrap(True)
@@ -36,7 +39,7 @@ class SelectionDialog(QDialog):
         lay.addWidget(sub)
 
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["Título", "Canal", "Duração"])
+        self.tree.setHeaderLabels([tr("Título"), tr("Canal"), tr("Duração")])
         self.tree.setRootIsDecorated(False)
         self.tree.setUniformRowHeights(True)
         hdr = self.tree.header()
@@ -55,11 +58,11 @@ class SelectionDialog(QDialog):
         lay.addWidget(self.tree, 1)
 
         row = QHBoxLayout()
-        all_btn, none_btn = QPushButton("Marcar todas"), QPushButton("Desmarcar todas")
+        all_btn, none_btn = QPushButton(tr("Marcar todas")), QPushButton(tr("Desmarcar todas"))
         all_btn.clicked.connect(lambda: self._set_all(Qt.CheckState.Checked))
         none_btn.clicked.connect(lambda: self._set_all(Qt.CheckState.Unchecked))
         self.counter = QLabel()
-        self.counter.setObjectName("muted")
+        self.counter.setObjectName("badge")
         row.addWidget(all_btn)
         row.addWidget(none_btn)
         row.addStretch(1)
@@ -69,8 +72,8 @@ class SelectionDialog(QDialog):
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         self.ok_btn = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
         self.ok_btn.setObjectName("primary")
-        self.ok_btn.setText("Adicionar à lista")
-        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        self.ok_btn.setText(tr("Adicionar à lista"))
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("Cancelar"))
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         lay.addWidget(self.buttons)
@@ -85,7 +88,7 @@ class SelectionDialog(QDialog):
 
     def _count(self) -> None:
         n = len(self.selected())
-        self.counter.setText(f"{n} de {self.tree.topLevelItemCount()} selecionadas")
+        self.counter.setText(tr("{n} de {total} selecionadas").format(n=n, total=self.tree.topLevelItemCount()))
         self.ok_btn.setEnabled(n > 0)
 
     def selected(self) -> list[dict]:
@@ -127,7 +130,7 @@ def _hint(text: str) -> QLabel:
 def _combo(items: list[tuple[str, str]], current: str) -> QComboBox:
     cb = QComboBox()
     for value, label in items:
-        cb.addItem(label, value)
+        cb.addItem(tr(label), value)
     cb.setCurrentIndex(max(0, cb.findData(current)))
     return cb
 
@@ -136,7 +139,7 @@ class SettingsDialog(QDialog):
     def __init__(self, cfg, parent=None):
         super().__init__(parent)
         self.cfg = cfg
-        self.setWindowTitle("Configurações")
+        self.setWindowTitle(tr("Configurações"))
         scr = self.screen().availableGeometry() if self.screen() else None
         self.resize(*( (min(920, int(scr.width() * 0.92)), min(660, int(scr.height() * 0.88))) if scr else (920, 660) ))
         self.setMinimumSize(520, 380)
@@ -144,6 +147,19 @@ class SettingsDialog(QDialog):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
+
+        head = QWidget()
+        head_lay = QVBoxLayout(head)
+        head_lay.setContentsMargins(20, 18, 20, 8)
+        head_lay.setSpacing(2)
+        head_title = QLabel(tr("Configurações"))
+        head_title.setObjectName("title")
+        head_sub = QLabel(tr("Preferências de download, organização e áudio"))
+        head_sub.setObjectName("muted")
+        head_lay.addWidget(head_title)
+        head_lay.addWidget(head_sub)
+        root.addWidget(head)
+
         body = QHBoxLayout()
         body.setSpacing(0)
         self.nav = QListWidget()
@@ -161,15 +177,16 @@ class SettingsDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         save = buttons.button(QDialogButtonBox.StandardButton.Save)
         save.setObjectName("primary")
-        save.setText("Salvar")
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        save.setText(tr("Salvar"))
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("Cancelar"))
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
         bar.addWidget(buttons)
         root.addLayout(bar)
 
-        for name, builder in (("Geral", self._general), ("Download", self._download), ("Organização", self._organize),
-                              ("Áudio / EQ", self._audio), ("Avançado", self._advanced)):
+        for name, builder in ((tr("Geral"), self._general), (tr("Download"), self._download),
+                              (tr("Organização"), self._organize),
+                              (tr("Áudio / EQ"), self._audio), (tr("Avançado"), self._advanced)):
             self.nav.addItem(name)
             self.stack.addWidget(builder())
         self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
@@ -178,14 +195,19 @@ class SettingsDialog(QDialog):
     # --- páginas
     def _general(self) -> QWidget:
         area, form = _page()
+        lang_items = [(code, name) for code, name in LANGUAGES]
+        cur = self.cfg.get("language") or detect_system_language()
+        self.lang = _combo(lang_items, cur)
+        form.addRow(tr("Idioma"), self.lang)
+        form.addRow("", _hint(tr("O idioma é aplicado ao salvar e fica guardado para as próximas execuções.")))
         self.dir_edit = QLineEdit(self.cfg["download_dir"])
-        browse = QPushButton("Procurar…")
+        browse = QPushButton(tr("Procurar…"))
         browse.clicked.connect(lambda: self._pick_dir(self.dir_edit))
         row = QHBoxLayout()
         row.addWidget(self.dir_edit, 1)
         row.addWidget(browse)
-        form.addRow("Pasta de destino", row)
-        self.auto_start = QCheckBox("Começar a baixar assim que o link for analisado")
+        form.addRow(tr("Pasta de destino"), row)
+        self.auto_start = QCheckBox(tr("Começar a baixar assim que o link for analisado"))
         self.auto_start.setChecked(self.cfg["auto_start"])
         form.addRow("", self.auto_start)
         return area
@@ -193,27 +215,27 @@ class SettingsDialog(QDialog):
     def _download(self) -> QWidget:
         area, form = _page()
         self.conc = QSpinBox(); self.conc.setRange(1, 8); self.conc.setValue(self.cfg["concurrency"])
-        form.addRow("Downloads simultâneos", self.conc)
+        form.addRow(tr("Downloads simultâneos"), self.conc)
         self.exist = _combo([("ask", "Perguntar"), ("skip", "Pular"), ("replace", "Substituir"), ("rename", "Renomear (nome (1))")],
                             self.cfg["existing_file_action"])
-        form.addRow("Se o arquivo já existir", self.exist)
-        self.rate = QLineEdit(self.cfg["rate_limit"]); self.rate.setPlaceholderText("ex.: 2M  (vazio = sem limite)")
-        form.addRow("Limite de velocidade", self.rate)
+        form.addRow(tr("Se o arquivo já existir"), self.exist)
+        self.rate = QLineEdit(self.cfg["rate_limit"]); self.rate.setPlaceholderText(tr("ex.: 2M  (vazio = sem limite)"))
+        form.addRow(tr("Limite de velocidade"), self.rate)
         self.retries = QSpinBox(); self.retries.setRange(0, 20); self.retries.setValue(self.cfg["retries"])
-        form.addRow("Tentativas em caso de falha", self.retries)
+        form.addRow(tr("Tentativas em caso de falha"), self.retries)
         return area
 
     def _organize(self) -> QWidget:
         area, form = _page()
         self.org = _combo([("none", "Tudo na pasta de destino"), ("playlist", "Uma subpasta por playlist"),
                            ("channel", "Uma subpasta por canal/artista")], self.cfg["organize"])
-        form.addRow("Subpastas", self.org)
-        self.prefix = QCheckBox("Numerar as faixas de playlists (07 - Título)")
+        form.addRow(tr("Subpastas"), self.org)
+        self.prefix = QCheckBox(tr("Numerar as faixas de playlists e Mixes (07 - Título)"))
         self.prefix.setChecked(self.cfg["number_prefix"])
         form.addRow("", self.prefix)
         self.style = _combo([("title", "Título"), ("artist_title", "Artista - Título")], self.cfg["name_style"])
-        form.addRow("Nome do arquivo", self.style)
-        form.addRow("", _hint("Caracteres inválidos no Windows (\\ / : * ? \" < > |) são removidos automaticamente."))
+        form.addRow(tr("Nome do arquivo"), self.style)
+        form.addRow("", _hint(tr("Caracteres inválidos no Windows (\\ / : * ? \" < > |) são removidos automaticamente.")))
         return area
 
     def _audio(self) -> QWidget:
@@ -222,22 +244,22 @@ class SettingsDialog(QDialog):
         self.qual = QComboBox()
         self.fmt.currentIndexChanged.connect(lambda _: self._fill_quality(None))
         self._fill_quality(self.cfg["quality"])
-        form.addRow("Formato", self.fmt)
-        form.addRow("Qualidade", self.qual)
-        form.addRow("", _hint("O YouTube entrega áudio de ~128 kbps (AAC) ou até ~160 kbps (Opus). Escolher 320 kbps "
-                              "aumenta o arquivo, mas não cria qualidade que a fonte não tem. "
-                              "\"Original\" copia o áudio sem reconverter."))
+        form.addRow(tr("Formato"), self.fmt)
+        form.addRow(tr("Qualidade"), self.qual)
+        form.addRow("", _hint(tr("O YouTube entrega áudio de ~128 kbps (AAC) ou até ~160 kbps (Opus). Escolher 320 kbps "
+                                 "aumenta o arquivo, mas não cria qualidade que a fonte não tem. "
+                                 "\"Original\" copia o áudio sem reconverter.")))
         self.source = _combo([("best", "Melhor disponível"), ("m4a", "Preferir M4A (AAC)"), ("opus", "Preferir Opus (WebM)")],
                              self.cfg["source"])
-        form.addRow("Áudio de origem", self.source)
-        self.meta = QCheckBox("Gravar tags (título, artista, álbum, faixa)"); self.meta.setChecked(self.cfg["embed_metadata"])
-        self.album = QCheckBox("Usar o nome da playlist como álbum"); self.album.setChecked(self.cfg["album_from_playlist"])
-        self.thumb = QCheckBox("Embutir capa"); self.thumb.setChecked(self.cfg["embed_thumbnail"])
-        self.square = QCheckBox("Recortar a capa em quadrado"); self.square.setChecked(self.cfg["square_cover"])
-        self.norm = QCheckBox("Normalizar o volume (EBU R128, -14 LUFS)"); self.norm.setChecked(self.cfg["normalize"])
+        form.addRow(tr("Áudio de origem"), self.source)
+        self.meta = QCheckBox(tr("Gravar tags (título, artista, álbum, faixa)")); self.meta.setChecked(self.cfg["embed_metadata"])
+        self.album = QCheckBox(tr("Usar o nome da playlist como álbum")); self.album.setChecked(self.cfg["album_from_playlist"])
+        self.thumb = QCheckBox(tr("Embutir capa")); self.thumb.setChecked(self.cfg["embed_thumbnail"])
+        self.square = QCheckBox(tr("Recortar a capa em quadrado")); self.square.setChecked(self.cfg["square_cover"])
+        self.norm = QCheckBox(tr("Normalizar o volume (EBU R128, -14 LUFS)")); self.norm.setChecked(self.cfg["normalize"])
         for cb in (self.meta, self.album, self.thumb, self.square, self.norm):
             form.addRow("", cb)
-        self.eq_on = QCheckBox("Aplicar equalizador aos downloads")
+        self.eq_on = QCheckBox(tr("Aplicar equalizador aos downloads"))
         self.eq_on.setChecked(self.cfg["eq_enabled"])
         self.eq_panel = EqPanel()
         self.eq_panel.set_bands(self.cfg["eq_bands"])
@@ -245,36 +267,36 @@ class SettingsDialog(QDialog):
         self.eq_on.toggled.connect(self.eq_panel.setEnabled)
         form.addRow("", self.eq_on)
         form.addRow(self.eq_panel)
-        form.addRow("", _hint("O equalizador reconverte o áudio (não funciona com cópia direta). Ganhos positivos "
-                              "recebem um limitador de picos para evitar distorção."))
+        form.addRow("", _hint(tr("O equalizador reconverte o áudio (não funciona com cópia direta). Ganhos positivos "
+                                 "recebem um limitador de picos para evitar distorção.")))
         return area
 
     def _advanced(self) -> QWidget:
         area, form = _page()
         self.browser = _combo(BROWSERS, self.cfg["cookies_browser"])
-        form.addRow("Cookies do navegador", self.browser)
-        self.cookie_file = QLineEdit(self.cfg["cookies_file"]); self.cookie_file.setPlaceholderText("cookies.txt (opcional)")
-        pick = QPushButton("Procurar…")
-        pick.clicked.connect(lambda: self._pick_file(self.cookie_file, "Arquivo de cookies (*.txt);;Todos (*)"))
+        form.addRow(tr("Cookies do navegador"), self.browser)
+        self.cookie_file = QLineEdit(self.cfg["cookies_file"]); self.cookie_file.setPlaceholderText(tr("cookies.txt (opcional)"))
+        pick = QPushButton(tr("Procurar…"))
+        pick.clicked.connect(lambda: self._pick_file(self.cookie_file, tr("Arquivo de cookies (*.txt);;Todos (*)")))
         row = QHBoxLayout(); row.addWidget(self.cookie_file, 1); row.addWidget(pick)
-        form.addRow("Arquivo cookies.txt", row)
-        form.addRow("", _hint("Use se o YouTube pedir login (\"confirme que não é um robô\"). Chrome/Edge recentes às vezes "
-                              "bloqueiam a leitura dos cookies no Windows: Firefox ou um cookies.txt exportado costumam funcionar melhor."))
-        self.proxy = QLineEdit(self.cfg["proxy"]); self.proxy.setPlaceholderText("http://host:porta (opcional)")
+        form.addRow(tr("Arquivo cookies.txt"), row)
+        form.addRow("", _hint(tr("Use se o YouTube pedir login (\"confirme que não é um robô\"). Chrome/Edge recentes às vezes "
+                                  "bloqueiam a leitura dos cookies no Windows: Firefox ou um cookies.txt exportado costumam funcionar melhor.")))
+        self.proxy = QLineEdit(self.cfg["proxy"]); self.proxy.setPlaceholderText(tr("http://host:porta (opcional)"))
         form.addRow("Proxy", self.proxy)
-        self.js_path = QLineEdit(self.cfg["js_runtime_path"]); self.js_path.setPlaceholderText("deno.exe / node.exe (vazio = automático)")
-        jpick = QPushButton("Procurar…")
-        jpick.clicked.connect(lambda: self._pick_file(self.js_path, "Executáveis (*.exe);;Todos (*)"))
+        self.js_path = QLineEdit(self.cfg["js_runtime_path"]); self.js_path.setPlaceholderText(tr("deno.exe / node.exe (vazio = automático)"))
+        jpick = QPushButton(tr("Procurar…"))
+        jpick.clicked.connect(lambda: self._pick_file(self.js_path, tr("Executáveis (*.exe);;Todos (*)")))
         jrow = QHBoxLayout(); jrow.addWidget(self.js_path, 1); jrow.addWidget(jpick)
-        form.addRow("Runtime JavaScript", jrow)
+        form.addRow(tr("Runtime JavaScript"), jrow)
         _, desc = audio.find_js_runtimes(self.cfg.data)
         ff = audio.find_ffmpeg()
-        form.addRow("", _hint(f"JavaScript detectado: {desc or 'nenhum — o YouTube pode falhar (instale o Deno)'}\n"
-                              f"FFmpeg: {ff or 'não encontrado'}"))
-        self.remote = QCheckBox("Permitir baixar os scripts de desafio (ejs:github) se estiverem faltando")
+        form.addRow("", _hint(tr("JavaScript detectado: {desc}\nFFmpeg: {ff}").format(
+            desc=desc or tr("nenhum — o YouTube pode falhar (instale o Deno)"), ff=ff or tr("não encontrado"))))
+        self.remote = QCheckBox(tr("Permitir baixar os scripts de desafio (ejs:github) se estiverem faltando"))
         self.remote.setChecked(self.cfg["allow_remote_components"])
         form.addRow("", self.remote)
-        open_data = QPushButton("Abrir pasta de dados e logs")
+        open_data = QPushButton(tr("Abrir pasta de dados e logs"))
         open_data.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(DATA_DIR))))
         form.addRow("", open_data)
         return area
@@ -291,17 +313,18 @@ class SettingsDialog(QDialog):
         self.qual.blockSignals(False)
 
     def _pick_dir(self, edit: QLineEdit) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Escolher pasta", edit.text() or str(Path.home()))
+        d = QFileDialog.getExistingDirectory(self, tr("Escolher pasta"), edit.text() or str(Path.home()))
         if d:
             edit.setText(d)
 
     def _pick_file(self, edit: QLineEdit, flt: str) -> None:
-        f, _ = QFileDialog.getOpenFileName(self, "Escolher arquivo", edit.text() or str(Path.home()), flt)
+        f, _ = QFileDialog.getOpenFileName(self, tr("Escolher arquivo"), edit.text() or str(Path.home()), flt)
         if f:
             edit.setText(f)
 
     def _save(self) -> None:
         c = self.cfg
+        c["language"] = self.lang.currentData() or ""
         c["download_dir"] = os.path.expanduser(self.dir_edit.text().strip()) or c["download_dir"]
         c["auto_start"] = self.auto_start.isChecked()
         c["concurrency"] = self.conc.value()

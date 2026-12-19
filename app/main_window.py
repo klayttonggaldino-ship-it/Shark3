@@ -10,20 +10,22 @@ from pathlib import Path
 
 import shiboken6
 import yt_dlp
-from PySide6.QtCore import QPoint, Qt, QThreadPool, QTimer, QUrl
+from PySide6.QtCore import QPoint, QSize, Qt, QThreadPool, QTimer, QUrl
 from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication, QIcon, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
-                               QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-                               QStackedWidget, QTabWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout,
+                               QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
+                               QPlainTextEdit, QProgressBar, QPushButton, QStackedWidget, QStatusBar, QToolButton,
+                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from . import audio
+from . import audio, i18n
 from .delegates import (ACTIVE, ROLE_ID, ROLE_KIND, ROLE_PROGRESS, ROLE_STATUS, ROLE_SUB, ROLE_THUMB, STATUS_LABELS,
-                        ItemDelegate)
+                        ItemDelegate, status_label)
 from .dialogs import SelectionDialog, SettingsDialog
-from .paths import APP_NAME, APP_VERSION, ASSETS_DIR
+from .i18n import tr
+from .paths import APP_NAME, APP_VERSION, ASSETS_DIR, DATA_DIR, UI_DIR
 from .thumbs import ThumbCache
 from .workers import DownloadSignals, DownloadTask, ExtractSignals, ExtractTask, split_urls
+from .youtube import YouTubePage
 
 log = logging.getLogger("ui")
 RESTARTABLE = ("ready", "error", "cancelled", "skipped")
@@ -79,9 +81,11 @@ class MainWindow(QMainWindow):
         self.ex_sig.failed.connect(self._on_extract_failed)
 
         self._build_ui()
+        self._log_bridge = log_bridge
         log_bridge.message.connect(self.log_view.appendPlainText)
         self._load_library()
         self._startup_checks()
+        self._install_shortcuts()
         self.status_timer = QTimer(self)
         self.status_timer.setInterval(300)
         self.status_timer.timeout.connect(self._update_status_bar)
@@ -91,76 +95,296 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         central = QWidget()
         root = QVBoxLayout(central)
-        root.setContentsMargins(18, 14, 18, 6)
-        root.setSpacing(10)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
-        top = QHBoxLayout()
-        self.url_edit = QLineEdit()
-        self.url_edit.setPlaceholderText("Cole um link do YouTube (vídeo, playlist ou Mix)…")
-        self.url_edit.setClearButtonEnabled(True)
-        self.url_edit.setToolTip("Pressione Enter para analisar. Você também pode arrastar links para a janela.")
-        self.url_edit.returnPressed.connect(self.add_from_input)
-        self.fmt_combo = QComboBox()
-        for key, f in audio.FORMATS.items():
-            self.fmt_combo.addItem(f["label"], key)
-        self.fmt_combo.setToolTip("Formato de saída")
-        self.q_combo = QComboBox()
-        self.q_combo.setToolTip("Qualidade. O YouTube oferece ~128 kbps (AAC) ou até ~160 kbps (Opus): "
-                                "valores maiores só aumentam o tamanho.")
-        self.add_btn = QPushButton("Baixar")
-        self.add_btn.setObjectName("primary")
-        self.add_btn.clicked.connect(self.add_from_input)
-        self.settings_btn = QToolButton()
-        self.settings_btn.setText("⚙")
-        self.settings_btn.setToolTip("Configurações")
-        self.settings_btn.clicked.connect(self.show_settings)
-        top.addWidget(self.url_edit, 1)
-        top.addWidget(self.fmt_combo)
-        top.addWidget(self.q_combo)
-        top.addWidget(self.add_btn)
-        top.addWidget(self.settings_btn)
-        root.addLayout(top)
+        self.topbar = self._build_topbar()
+        root.addWidget(self.topbar)
 
-        sec = QHBoxLayout()
-        self.filter_edit = QLineEdit()
-        self.filter_edit.setPlaceholderText("Filtrar…")
-        self.filter_edit.setFixedWidth(190)
-        self.filter_edit.textChanged.connect(self._apply_filter)
-        self.folder_btn = QPushButton()
-        self.folder_btn.setObjectName("ghost")
-        self.folder_btn.clicked.connect(lambda: self._open_dir(Path(self.cfg["download_dir"])))
-        sec.addWidget(self.filter_edit)
-        sec.addWidget(self.folder_btn)
-        sec.addStretch(1)
-        for text, slot in (("Baixar selecionados", self.start_selected), ("Cancelar", self.cancel_selected),
-                           ("Repetir falhas", self.retry_failed), ("Remover", self.remove_selected),
-                           ("Limpar concluídos", self.clear_finished)):
+        body = QWidget()
+        body_lay = QVBoxLayout(body)
+        body_lay.setContentsMargins(20, 14, 20, 10)
+        body_lay.setSpacing(12)
+        self.body_lay = body_lay
+
+        self.urlbar = self._build_urlbar()
+        body_lay.addWidget(self.urlbar)
+        self.toolbar = self._build_toolbar()
+        body_lay.addWidget(self.toolbar)
+
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self._build_downloads_page())
+        self.pages.addWidget(self._build_logs_page())
+        self.youtube_page = YouTubePage(self.cfg)
+        self.youtube_page.download_requested.connect(self._on_youtube_download)
+        self.youtube_page.downloads_requested.connect(lambda: self._show_page("downloads"))
+        self.youtube_page.settings_requested.connect(self.show_settings)
+        self.pages.addWidget(self.youtube_page)
+        body_lay.addWidget(self.pages, 1)
+
+        root.addWidget(body, 1)
+        self.setCentralWidget(central)
+        self._build_status_bar()
+
+        self.fmt_combo.blockSignals(True)
+        self.fmt_combo.setCurrentIndex(max(0, self.fmt_combo.findData(self.cfg["format"])))
+        self.fmt_combo.blockSignals(False)
+        self._fill_top_quality(self.cfg["quality"])
+        self.fmt_combo.currentIndexChanged.connect(lambda _: self._top_format_changed())
+        self.q_combo.currentIndexChanged.connect(lambda _: self._top_quality_changed())
+        self._refresh_header_labels()
+
+    # ---- barra superior (menus + pills + status)
+    def _menu_button(self, text: str, build) -> QToolButton:
+        btn = QToolButton()
+        btn.setObjectName("topMenu")
+        btn.setText(text)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(btn)
+        build(menu)
+        btn.setMenu(menu)
+        return btn
+
+    def _build_topbar(self) -> QWidget:
+        bar = QWidget()
+        bar.setObjectName("topBar")
+        bar.setFixedHeight(58)
+        lay = QGridLayout(bar)
+        lay.setContentsMargins(16, 0, 16, 0)
+        lay.setHorizontalSpacing(10)
+        lay.setColumnStretch(0, 1)
+        lay.setColumnStretch(2, 1)
+
+        left = QWidget()
+        left_lay = QHBoxLayout(left)
+        left_lay.setContentsMargins(0, 0, 0, 0)
+        left_lay.setSpacing(2)
+
+        logo = QLabel()
+        icon = ASSETS_DIR / "icon.png"
+        if icon.exists():
+            logo.setPixmap(QIcon(str(icon)).pixmap(24, 24))
+        else:
+            logo.setText("🦈")
+        logo.setToolTip(APP_NAME)
+        left_lay.addWidget(logo)
+        left_lay.addSpacing(10)
+
+        def file_menu(m: QMenu) -> None:
+            m.addAction(tr("Abrir pasta de downloads"), lambda: self._open_dir(Path(self.cfg["download_dir"])))
+            m.addAction(tr("Abrir pasta de dados e logs"), lambda: self._open_dir(DATA_DIR))
+            m.addSeparator()
+            m.addAction(tr("Sair"), self.close)
+
+        def downloads_menu(m: QMenu) -> None:
+            for text, slot in ((tr("Baixar selecionados"), self.start_selected), (tr("Cancelar"), self.cancel_selected),
+                               (tr("Repetir falhas"), self.retry_failed), (tr("Remover"), self.remove_selected),
+                               (tr("Limpar concluídos"), self.clear_finished)):
+                m.addAction(text, slot)
+
+        def tools_menu(m: QMenu) -> None:
+            m.addAction(tr("Configurações…"), self.show_settings)
+            m.addAction(tr("Ver logs"), lambda: self._show_page("logs"))
+            m.addAction(tr("Limpar logs"), lambda: self.log_view.clear())
+
+        left_lay.addWidget(self._menu_button(tr("Arquivo"), file_menu))
+        left_lay.addWidget(self._menu_button(tr("Downloads"), downloads_menu))
+        left_lay.addWidget(self._menu_button(tr("Ferramentas"), tools_menu))
+        left_lay.addStretch(1)
+        lay.addWidget(left, 0, 0, Qt.AlignmentFlag.AlignLeft)
+
+        segment = QFrame()
+        segment.setObjectName("segment")
+        seg_lay = QHBoxLayout(segment)
+        seg_lay.setContentsMargins(3, 3, 3, 3)
+        seg_lay.setSpacing(2)
+        self.nav_buttons: dict[str, QPushButton] = {}
+        self.nav_group = QButtonGroup(self)
+        self.nav_group.setExclusive(True)
+        for key, text in (("downloads", tr("Downloads")), ("youtube", "YouTube"), ("logs", "Logs")):
             b = QPushButton(text)
-            b.setObjectName("ghost")
+            b.setObjectName("seg")
+            b.setCheckable(True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _=False, k=key: self._show_page(k))
+            self.nav_group.addButton(b)
+            seg_lay.addWidget(b)
+            self.nav_buttons[key] = b
+        lay.addWidget(segment, 0, 1, Qt.AlignmentFlag.AlignCenter)
+
+        right = QWidget()
+        right_lay = QHBoxLayout(right)
+        right_lay.setContentsMargins(0, 0, 0, 0)
+        right_lay.setSpacing(6)
+        self.status_badge = QLabel("")
+        self.status_badge.setObjectName("statusBadge")
+        right_lay.addWidget(self.status_badge)
+
+        settings = QToolButton()
+        settings.setObjectName("topIcon")
+        settings.setText("⚙")
+        settings.setToolTip(tr("Configurações"))
+        settings.setFixedSize(34, 34)
+        settings.setCursor(Qt.CursorShape.PointingHandCursor)
+        settings.clicked.connect(self.show_settings)
+        right_lay.addWidget(settings)
+        lay.addWidget(right, 0, 2, Qt.AlignmentFlag.AlignRight)
+
+        self.nav_buttons["downloads"].setChecked(True)
+        return bar
+
+    # ---- campo de URL
+    def _build_urlbar(self) -> QWidget:
+        wrap = QFrame()
+        wrap.setObjectName("urlBar")
+        lay = QHBoxLayout(wrap)
+        lay.setContentsMargins(14, 6, 8, 6)
+        lay.setSpacing(8)
+
+        icon = QLabel()
+        link_icon = UI_DIR / "link.png"
+        if link_icon.exists():
+            icon.setPixmap(QIcon(str(link_icon)).pixmap(18, 18))
+        lay.addWidget(icon)
+
+        self.url_edit = QLineEdit()
+        self.url_edit.setObjectName("urlInput")
+        self.url_edit.setPlaceholderText(tr("Cole uma URL e pressione Enter para analisar e baixar"))
+        self.url_edit.setToolTip(tr("Pressione Enter para analisar (Ctrl+L foca este campo). "
+                                    "Você também pode arrastar links para a janela."))
+        self.url_edit.returnPressed.connect(self.add_from_input)
+        lay.addWidget(self.url_edit, 1)
+
+        self.fmt_combo = QComboBox()
+        self.fmt_combo.setObjectName("inline")
+        for key, f in audio.FORMATS.items():
+            self.fmt_combo.addItem(tr(f["label"]), key)
+        self.fmt_combo.setToolTip(tr("Formato de saída"))
+        self.q_combo = QComboBox()
+        self.q_combo.setObjectName("inline")
+        self.q_combo.setToolTip(tr("Qualidade. O YouTube oferece ~128 kbps (AAC) ou até ~160 kbps (Opus): "
+                                   "valores maiores só aumentam o tamanho."))
+        lay.addWidget(self.fmt_combo)
+        lay.addWidget(self.q_combo)
+
+        line = QFrame()
+        line.setObjectName("vline")
+        line.setFixedWidth(1)
+        lay.addWidget(line)
+
+        self.add_btn = QPushButton()
+        self.add_btn.setObjectName("downloadBtn")
+        self.add_btn.setIcon(QIcon(str(UI_DIR / "arrow_white.png")))
+        self.add_btn.setIconSize(QSize(20, 20))
+        self.add_btn.setFixedSize(44, 44)
+        self.add_btn.setToolTip(tr("Baixar (Enter)"))
+        self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_btn.clicked.connect(self.add_from_input)
+        lay.addWidget(self.add_btn)
+        return wrap
+
+    # ---- toolbar de ações
+    def _build_toolbar(self) -> QWidget:
+        bar = QWidget()
+        bar.setObjectName("toolbar")
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
+
+        self.action_buttons: list[QToolButton] = []
+        specs = (("download.png", tr("Baixar selecionados"), self.start_selected),
+                 ("x.png", tr("Cancelar"), self.cancel_selected),
+                 ("retry.png", tr("Repetir falhas"), self.retry_failed),
+                 ("trash.png", tr("Remover"), self.remove_selected),
+                 ("check_muted.png", tr("Limpar concluídos"), self.clear_finished))
+        for icon_name, tip, slot in specs:
+            b = QToolButton()
+            b.setObjectName("toolIcon")
+            b.setIcon(QIcon(str(UI_DIR / icon_name)))
+            b.setIconSize(QSize(18, 18))
+            b.setToolTip(tip)
+            b.setFixedSize(34, 34)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(slot)
-            sec.addWidget(b)
-        root.addLayout(sec)
+            lay.addWidget(b)
+            self.action_buttons.append(b)
 
-        self.tabs = QTabWidget()
-        root.addWidget(self.tabs, 1)
+        lay.addStretch(1)
 
-        # aba Downloads: estado vazio / árvore
+        self.filter_edit = QLineEdit()
+        self.filter_edit.setObjectName("toolSearch")
+        self.filter_edit.setPlaceholderText(tr("Filtrar por título ou canal…"))
+        self.filter_edit.setToolTip(tr("Filtrar por título ou canal (Ctrl+F)"))
+        self.filter_edit.setFixedWidth(210)
+        self.filter_edit.addAction(QIcon(str(UI_DIR / "search.png")), QLineEdit.ActionPosition.LeadingPosition)
+        self.filter_edit.textChanged.connect(self._apply_filter)
+        lay.addWidget(self.filter_edit)
+
+        self.folder_btn = QPushButton()
+        self.folder_btn.setObjectName("folderPill")
+        self.folder_btn.setIcon(QIcon(str(UI_DIR / "folder_accent.png")))
+        self.folder_btn.setMaximumWidth(240)
+        self.folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.folder_btn.clicked.connect(lambda: self._open_dir(Path(self.cfg["download_dir"])))
+        lay.addWidget(self.folder_btn)
+        return bar
+
+    def _show_page(self, key: str) -> None:
+        is_youtube = key == "youtube"
+        self.topbar.setVisible(not is_youtube)
+        self.urlbar.setVisible(not is_youtube)
+        self.toolbar.setVisible(key == "downloads")
+        if is_youtube:
+            self.body_lay.setContentsMargins(0, 0, 0, 0)
+            self.body_lay.setSpacing(0)
+        else:
+            self.body_lay.setContentsMargins(20, 14, 20, 10)
+            self.body_lay.setSpacing(12)
+        self.statusBar().setVisible(not is_youtube)
+        self.pages.setCurrentIndex({"downloads": 0, "logs": 1, "youtube": 2}.get(key, 0))
+        btn = self.nav_buttons.get(key)
+        if btn:
+            btn.setChecked(True)
+
+    def _on_youtube_download(self, url: str) -> None:
+        self._show_page("downloads")
+        self.start_extract(url)
+
+    # ---- atalhos
+    def _install_shortcuts(self) -> None:
+        for keys, slot in (("Ctrl+L", self._focus_url), ("Ctrl+F", self._focus_filter),
+                           ("Ctrl+Shift+Y", lambda: self._show_page("youtube")),
+                           ("Ctrl+,", self.show_settings), ("Ctrl+Q", self.close)):
+            QShortcut(QKeySequence(keys), self, activated=slot)
+
+    def _focus_url(self) -> None:
+        self._show_page("downloads")
+        self.url_edit.setFocus()
+        self.url_edit.selectAll()
+
+    def _focus_filter(self) -> None:
+        self._show_page("downloads")
+        self.filter_edit.setFocus()
+        self.filter_edit.selectAll()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "status_badge"):
+            self.status_badge.setVisible(self.width() >= 880)
+
+    # ---- página de downloads
+    def _build_downloads_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+
         self.stack = QStackedWidget()
-        empty = QWidget()
-        el = QVBoxLayout(empty)
-        el.addStretch(1)
-        icon_lb = QLabel("♪")
-        icon_lb.setObjectName("emptyIcon")
-        icon_lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        txt = QLabel("Nenhum download ainda.\nCole um link acima para converter em áudio.")
-        txt.setObjectName("emptyText")
-        txt.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        el.addWidget(icon_lb)
-        el.addWidget(txt)
-        el.addStretch(2)
+        self.stack.addWidget(self._build_empty_state())
         self.tree = QTreeWidget()
         self.tree.setColumnCount(3)
-        self.tree.setHeaderLabels(["Título", "Duração", "Status"])
+        self.tree.setHeaderLabels([tr("Título"), tr("Duração"), tr("Status")])
         self.tree.setItemDelegate(ItemDelegate(self.thumbs, self.tree))
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setUniformRowHeights(True)
@@ -179,18 +403,79 @@ class MainWindow(QMainWindow):
         self.tree.itemDoubleClicked.connect(self._on_double_click)
         self.tree.customContextMenuRequested.connect(self._context_menu)
         QShortcut(QKeySequence(Qt.Key.Key_Delete), self.tree, activated=self.remove_selected)
-        self.stack.addWidget(empty)
         self.stack.addWidget(self.tree)
-        self.tabs.addTab(self.stack, "Downloads")
+        lay.addWidget(self.stack, 1)
+        return page
 
+    def _build_empty_state(self) -> QWidget:
+        zone = QWidget()
+        zl = QVBoxLayout(zone)
+        zl.setContentsMargins(28, 28, 28, 28)
+        zl.setSpacing(10)
+        zl.addStretch(1)
+        icon_lb = QLabel("♪")
+        icon_lb.setObjectName("emptyIcon")
+        icon_lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        txt = QLabel(tr("Nenhum download ainda"))
+        txt.setObjectName("emptyTitle")
+        txt.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sub = QLabel(tr("Cole uma URL acima ou arraste um link para a janela."))
+        sub.setObjectName("hint")
+        sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        paste = QPushButton(tr("Colar link"))
+        paste.setObjectName("outline")
+        paste.setCursor(Qt.CursorShape.PointingHandCursor)
+        paste.setFixedHeight(38)
+        paste.clicked.connect(self._paste_from_clipboard)
+        zl.addWidget(icon_lb)
+        zl.addWidget(txt)
+        zl.addWidget(sub)
+        zl.addWidget(paste, 0, Qt.AlignmentFlag.AlignHCenter)
+        zl.addStretch(2)
+        return zone
+
+    def _paste_from_clipboard(self) -> None:
+        text = QGuiApplication.clipboard().text().strip()
+        if text:
+            self.url_edit.setText(text)
+        self.url_edit.setFocus()
+
+    # ---- página de logs
+    def _build_logs_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+
+        bar = QHBoxLayout()
+        title = QLabel(tr("Atividade"))
+        title.setObjectName("sectionTitle")
+        bar.addWidget(title)
+        bar.addStretch(1)
+        clear = QPushButton(tr("Limpar logs"))
+        clear.setObjectName("ghost")
+        clear.setCursor(Qt.CursorShape.PointingHandCursor)
+        clear.clicked.connect(lambda: self.log_view.clear())
+        bar.addWidget(clear)
+        lay.addLayout(bar)
+
+        pane = QFrame()
+        pane.setObjectName("listPane")
+        cl = QVBoxLayout(pane)
+        cl.setContentsMargins(10, 10, 10, 10)
+        cl.setSpacing(0)
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
         self.log_view.setMaximumBlockCount(5000)
-        self.tabs.addTab(self.log_view, "Logs")
-        self.setCentralWidget(central)
+        self.log_view.setPlaceholderText(tr("Ainda não há nada por aqui. Os logs aparecem durante a análise e o download."))
+        cl.addWidget(self.log_view)
+        lay.addWidget(pane, 1)
+        return page
 
+    def _build_status_bar(self) -> None:
         sb = self.statusBar()
-        self.sb_label = QLabel("Pronto")
+        sb.setSizeGripEnabled(False)
+        self.sb_label = QLabel(tr("Pronto"))
         self.sb_bar = QProgressBar()
         self.sb_bar.setFixedWidth(220)
         self.sb_bar.setRange(0, 1000)
@@ -199,14 +484,6 @@ class MainWindow(QMainWindow):
         sb.addWidget(self.sb_label, 1)
         sb.addPermanentWidget(self.sb_bar)
         sb.addPermanentWidget(self.sb_ver)
-
-        self.fmt_combo.blockSignals(True)
-        self.fmt_combo.setCurrentIndex(max(0, self.fmt_combo.findData(self.cfg["format"])))
-        self.fmt_combo.blockSignals(False)
-        self._fill_top_quality(self.cfg["quality"])
-        self.fmt_combo.currentIndexChanged.connect(lambda _: self._top_format_changed())
-        self.q_combo.currentIndexChanged.connect(lambda _: self._top_quality_changed())
-        self._refresh_header_labels()
 
     def _startup_checks(self) -> None:
         log.info("%s %s iniciado · yt-dlp %s", APP_NAME, APP_VERSION, yt_dlp.version.__version__)
@@ -224,10 +501,14 @@ class MainWindow(QMainWindow):
 
     def _refresh_header_labels(self) -> None:
         _, desc = audio.find_js_runtimes(self.cfg.data)
-        self.sb_ver.setText(f"yt-dlp {yt_dlp.version.__version__}  ·  JS: {desc or 'ausente ⚠'}")
+        self.sb_ver.setText(f"yt-dlp {yt_dlp.version.__version__}  ·  JS: {desc or tr('ausente ⚠')}")
+        self.status_badge.setText(f"JS: {desc.split(',')[0].strip()}" if desc else tr("JS AUSENTE"))
+        self.status_badge.setProperty("warn", not bool(desc))
+        self.status_badge.style().unpolish(self.status_badge)
+        self.status_badge.style().polish(self.status_badge)
         d = Path(self.cfg["download_dir"])
-        self.folder_btn.setText("📁  " + (os.sep.join(d.parts[-2:]) if len(d.parts) > 1 else str(d)))
-        self.folder_btn.setToolTip(f"Abrir a pasta de destino\n{d}")
+        self.folder_btn.setText(os.sep.join(d.parts[-2:]) if len(d.parts) > 1 else str(d))
+        self.folder_btn.setToolTip(tr("Abrir a pasta de destino\n{d}").format(d=d))
 
     # ---- formato/qualidade na barra superior
     def _fill_top_quality(self, current: str) -> None:
@@ -250,7 +531,11 @@ class MainWindow(QMainWindow):
         self.cfg["quality"] = self.q_combo.currentData() or ""
         self.cfg.save()
 
+    def _current_page_key(self) -> str:
+        return {0: "downloads", 1: "logs", 2: "youtube"}.get(self.pages.currentIndex(), "downloads")
+
     def show_settings(self) -> None:
+        before = i18n.get_language()
         if SettingsDialog(self.cfg, self).exec():
             self.dl_pool.setMaxThreadCount(self.cfg["concurrency"])
             self.fmt_combo.blockSignals(True)
@@ -258,6 +543,50 @@ class MainWindow(QMainWindow):
             self.fmt_combo.blockSignals(False)
             self._fill_top_quality(self.cfg["quality"])
             self._refresh_header_labels()
+            new_lang = i18n.normalize_language(self.cfg.get("language")) or before
+            if new_lang != before:
+                self._apply_language(new_lang)
+
+    def _apply_language(self, code: str) -> None:
+        """Troca o idioma na hora: salva no config e reconstrói a interface."""
+        i18n.set_language(code)
+        self.cfg["language"] = i18n.get_language()
+        self.cfg.save()
+        page = self._current_page_key()
+        try:
+            self.youtube_page.shutdown()
+        except Exception:  # noqa: BLE001
+            pass
+        old = self.centralWidget()
+        self.setCentralWidget(QWidget())  # desparenta a central antiga antes do deleteLater
+        if old is not None:
+            old.deleteLater()
+        self.setStatusBar(QStatusBar(self))  # barra nova (idioma novo); o Qt descarta a antiga
+        self.nodes.clear()
+        self.id_by_video.clear()
+        self.title_key_index.clear()
+        self.pending.clear()
+        self._build_ui()
+        self._log_bridge.message.connect(self.log_view.appendPlainText)
+        self._restore_nodes(page)
+        self._update_status_bar()
+
+    def _restore_nodes(self, page: str) -> None:
+        for it in list(self.items.values()):
+            self._register(it)
+        for it in list(self.items.values()):
+            if it["kind"] == "group":
+                self._make_node(it)
+        for it in list(self.items.values()):
+            if it["kind"] == "video":
+                parent = self.nodes.get(it["parent_id"]) if it["parent_id"] else None
+                self._make_node(it, parent)
+        for it in list(self.items.values()):
+            if it["kind"] == "group":
+                self._refresh_node(it["id"])
+        self.tree.expandAll()
+        self._update_empty_state()
+        self._show_page(page)
 
     # ------------------------------------------------------------------ biblioteca (DB -> UI)
     def _load_library(self) -> None:
@@ -337,8 +666,8 @@ class MainWindow(QMainWindow):
         more = QTreeWidgetItem(group_node)
         more.setData(0, ROLE_ID, gid)
         more.setData(0, ROLE_KIND, "more")
-        more.setText(0, "♪ Carregar mais…")
-        more.setData(0, ROLE_SUB, "Clique duplo para buscar mais faixas deste Mix")
+        more.setText(0, tr("♪ Carregar mais…"))
+        more.setData(0, ROLE_SUB, tr("Clique duplo para buscar mais faixas deste Mix"))
 
     def _more_node(self, gid: int) -> QTreeWidgetItem | None:
         g = self.nodes.get(gid)
@@ -357,7 +686,8 @@ class MainWindow(QMainWindow):
         if it["kind"] == "group":
             kids = [self.items[k] for k in self._children_ids(iid)]
             done = sum(1 for k in kids if k["status"] == "done")
-            node.setData(0, ROLE_SUB, f"{len(kids)} faixa(s)" + (" · Mix" if it["group_kind"] == "mix" else ""))
+            node.setData(0, ROLE_SUB, tr("{n} faixa(s)").format(n=len(kids))
+                         + (" · Mix" if it["group_kind"] == "mix" else ""))
             node.setText(2, f"{done}/{len(kids)}")
             return
         parts = [it["channel"], audio.fmt_duration(it["duration"])]
@@ -366,7 +696,7 @@ class MainWindow(QMainWindow):
         node.setData(2, ROLE_STATUS, it["status"])
         node.setData(0, ROLE_PROGRESS, it["progress"])
         node.setText(1, audio.fmt_duration(it["duration"]))
-        node.setText(2, it["status_text"] or STATUS_LABELS.get(it["status"], it["status"]))
+        node.setText(2, status_label(it["status"], it["status_text"]))
         node.setToolTip(2, it["error"] or it["output_path"] or "")
 
     def _refresh_group_of(self, iid: int) -> None:
@@ -420,7 +750,7 @@ class MainWindow(QMainWindow):
         if self._analyze_text(text):
             self.url_edit.clear()
         else:
-            QMessageBox.information(self, APP_NAME, "Cole um link do YouTube (vídeo, playlist ou Mix).")
+            QMessageBox.information(self, APP_NAME, tr("Cole um link do YouTube (vídeo, playlist ou Mix)."))
 
     def _analyze_text(self, text: str) -> bool:
         urls = split_urls(text)
@@ -434,7 +764,7 @@ class MainWindow(QMainWindow):
         if mode == "auto":
             ph = QTreeWidgetItem()
             ph.setData(0, ROLE_KIND, "pending")
-            ph.setText(0, f"⏳ Analisando… {url}")
+            ph.setText(0, tr("⏳ Analisando… {url}").format(url=url))
             ph.setData(2, ROLE_KIND, "pending")
             self.tree.insertTopLevelItem(0, ph)
             self.pending[rid] = ph
@@ -463,7 +793,7 @@ class MainWindow(QMainWindow):
     def _reset_more(self, gid: int) -> None:
         more = self._more_node(gid)
         if more:
-            more.setText(0, "♪ Carregar mais…")
+            more.setText(0, tr("♪ Carregar mais…"))
 
     def _on_extract_done(self, rid: int, result: dict) -> None:
         ctx = self.req_ctx.pop(rid, {})
@@ -474,10 +804,11 @@ class MainWindow(QMainWindow):
             self._reset_more(gid)
             new = [e for e in entries if not self._is_dup(e)]
             if not new:
-                QMessageBox.information(self, APP_NAME, "Nenhuma faixa nova encontrada neste Mix.")
+                QMessageBox.information(self, APP_NAME, tr("Nenhuma faixa nova encontrada neste Mix."))
                 return
             dlg = SelectionDialog(self.items[gid]["title"],
-                                  f"{len(new)} faixas novas ({len(entries) - len(new)} já estavam na lista)", new, self)
+                                  tr("{n} faixas novas ({m} já estavam na lista)").format(
+                                      n=len(new), m=len(entries) - len(new)), new, self)
             if dlg.exec():
                 added, _ = self._add_entries(dlg.selected(), gid)
                 self._after_add(added)
@@ -485,7 +816,7 @@ class MainWindow(QMainWindow):
 
         kind = result["kind"]
         if not entries:
-            QMessageBox.information(self, APP_NAME, "Nenhum vídeo disponível neste link.")
+            QMessageBox.information(self, APP_NAME, tr("Nenhum vídeo disponível neste link."))
             return
         if kind == "video":
             added, skipped = self._add_entries(entries, None)
@@ -495,7 +826,7 @@ class MainWindow(QMainWindow):
             if not added:
                 self._remove_ids([gid])
         else:
-            dlg = SelectionDialog(result["title"], f"{len(entries)} itens na playlist", entries, self)
+            dlg = SelectionDialog(result["title"], tr("{n} itens na playlist").format(n=len(entries)), entries, self)
             if not dlg.exec():
                 return
             gid = self._new_group(result["title"], "playlist", result["url"])
@@ -503,11 +834,11 @@ class MainWindow(QMainWindow):
             if not added:
                 self._remove_ids([gid])
         if skipped:
-            msg = f"{skipped} item(ns) já estavam na lista e foram ignorados."
+            msg = tr("{n} item(ns) já estavam na lista e foram ignorados.").format(n=skipped)
             log.info(msg)
             self.sb_label.setText(msg)
             if not added:
-                QMessageBox.information(self, APP_NAME, "Este conteúdo já está na lista.")
+                QMessageBox.information(self, APP_NAME, tr("Este conteúdo já está na lista."))
         self._after_add(added)
 
     def _new_group(self, title: str, kind: str, ref: str) -> int:
@@ -558,7 +889,7 @@ class MainWindow(QMainWindow):
 
     def enqueue(self, ids: list[int]) -> None:
         if not audio.find_ffmpeg():
-            QMessageBox.critical(self, APP_NAME, "FFmpeg não encontrado. Instale com: pip install imageio-ffmpeg")
+            QMessageBox.critical(self, APP_NAME, tr("FFmpeg não encontrado. Instale com: pip install imageio-ffmpeg"))
             return
         for iid in ids:
             it = self.items.get(iid)
@@ -605,8 +936,8 @@ class MainWindow(QMainWindow):
                 node.setData(0, ROLE_PROGRESS, pct)
                 node.setData(0, ROLE_SUB, detail or " · ".join(
                     p for p in (it["channel"], audio.fmt_duration(it["duration"])) if p))
-                if it["status"] == "downloading" and it["status_text"] in ("Baixando", ""):
-                    node.setText(2, f"Baixando {pct / 0.9:.0f}%" if pct < 90 else "Baixando")
+                if it["status"] == "downloading" and it["status_text"] in ("Baixando", "", tr("Baixando")):
+                    node.setText(2, tr("Baixando {pct}%").format(pct=f"{pct / 0.9:.0f}") if pct < 90 else tr("Baixando"))
             self.tree.viewport().update()
 
     def _on_finished(self, iid: int, path: str) -> None:
@@ -659,14 +990,14 @@ class MainWindow(QMainWindow):
     def _ask_conflict(self, path: str) -> tuple[str, bool]:
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
-        box.setWindowTitle("Arquivo já existe")
-        box.setText(f"Já existe um arquivo com este nome:\n\n{Path(path).name}")
-        replace = box.addButton("Substituir", QMessageBox.ButtonRole.DestructiveRole)
-        rename = box.addButton("Renomear", QMessageBox.ButtonRole.AcceptRole)
-        skip = box.addButton("Pular", QMessageBox.ButtonRole.RejectRole)
+        box.setWindowTitle(tr("Arquivo já existe"))
+        box.setText(tr("Já existe um arquivo com este nome:\n\n{name}").format(name=Path(path).name))
+        replace = box.addButton(tr("Substituir"), QMessageBox.ButtonRole.DestructiveRole)
+        rename = box.addButton(tr("Renomear"), QMessageBox.ButtonRole.AcceptRole)
+        skip = box.addButton(tr("Pular"), QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(rename)
         box.setEscapeButton(skip)
-        chk = QCheckBox("Aplicar a todos os próximos conflitos")
+        chk = QCheckBox(tr("Aplicar a todos os próximos conflitos"))
         box.setCheckBox(chk)
         box.exec()
         clicked = box.clickedButton()
@@ -775,12 +1106,12 @@ class MainWindow(QMainWindow):
 
     def _mix_more(self, gid: int) -> None:
         g = self.items[gid]
-        n, ok = QInputDialog.getItem(self, "Carregar mais", "Quantas faixas novas buscar?", MIX_CHOICES, 1, False)
+        n, ok = QInputDialog.getItem(self, tr("Carregar mais"), tr("Quantas faixas novas buscar?"), MIX_CHOICES, 1, False)
         if not ok:
             return
         more = self._more_node(gid)
         if more:
-            more.setText(0, "⏳ Carregando…")
+            more.setText(0, tr("⏳ Carregando…"))
         have = len(self._children_ids(gid))
         self.start_extract(g["group_ref"], mode="mix_more", limit=have + int(n),
                            ctx={"mode": "mix_more", "group_id": gid})
@@ -800,19 +1131,19 @@ class MainWindow(QMainWindow):
 
         ids = self._selected_video_ids()
         if any(self.items[i]["status"] in RESTARTABLE for i in ids):
-            add("Baixar", lambda: self.enqueue([i for i in ids if self.items[i]["status"] in RESTARTABLE]))
+            add(tr("Baixar"), lambda: self.enqueue([i for i in ids if self.items[i]["status"] in RESTARTABLE]))
         if any(self.items[i]["status"] in ACTIVE for i in ids):
-            add("Cancelar", self.cancel_selected)
+            add(tr("Cancelar"), self.cancel_selected)
         if len(ids) == 1:
             it = self.items[ids[0]]
             if it["status"] == "done" and it["output_path"]:
-                add("Abrir arquivo", lambda: self._open_file(Path(it["output_path"])))
-                add("Mostrar na pasta", lambda: self._show_in_folder(Path(it["output_path"])))
-            add("Copiar link", lambda: QGuiApplication.clipboard().setText(it["url"]))
+                add(tr("Abrir arquivo"), lambda: self._open_file(Path(it["output_path"])))
+                add(tr("Mostrar na pasta"), lambda: self._show_in_folder(Path(it["output_path"])))
+            add(tr("Copiar link"), lambda: QGuiApplication.clipboard().setText(it["url"]))
             if it["error"]:
-                add("Copiar mensagem de erro", lambda: QGuiApplication.clipboard().setText(it["error"]))
+                add(tr("Copiar mensagem de erro"), lambda: QGuiApplication.clipboard().setText(it["error"]))
         menu.addSeparator()
-        add("Remover da lista", self.remove_selected)
+        add(tr("Remover da lista"), self.remove_selected)
         chosen = menu.exec(self.tree.viewport().mapToGlobal(pos))
         if chosen in acts:
             acts[chosen]()
@@ -826,7 +1157,7 @@ class MainWindow(QMainWindow):
         if path.exists():
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
         else:
-            QMessageBox.information(self, APP_NAME, "O arquivo não existe mais nesse local.")
+            QMessageBox.information(self, APP_NAME, tr("O arquivo não existe mais nesse local."))
 
     def _show_in_folder(self, path: Path) -> None:
         if sys.platform == "win32" and path.exists():
@@ -841,8 +1172,9 @@ class MainWindow(QMainWindow):
             self.batch_total = self.batch_done = 0
             self.conflict_all = None
             self.sb_bar.setVisible(False)
-            if not self.sb_label.text().startswith(("Pronto", "Concluído")) and "ignorados" not in self.sb_label.text():
-                self.sb_label.setText("Pronto")
+            cur = self.sb_label.text()
+            if not cur or cur in (tr("Pronto"), tr("Concluído")) or "·" in cur:
+                self.sb_label.setText(tr("Pronto"))
             return
         running = sum(1 for it in active if it["status"] in ("downloading", "converting"))
         queued = len(active) - running
@@ -850,12 +1182,13 @@ class MainWindow(QMainWindow):
         total = max(self.batch_total, 1)
         self.sb_bar.setVisible(True)
         self.sb_bar.setValue(int(min(1.0, (self.batch_done + frac) / total) * 1000))
-        self.sb_label.setText(f"{running} em andamento · {queued} na fila · {self.batch_done}/{self.batch_total} concluídos")
+        self.sb_label.setText(tr("{running} em andamento · {queued} na fila · {done}/{total} concluídos").format(
+            running=running, queued=queued, done=self.batch_done, total=self.batch_total))
 
     # ------------------------------------------------------------------ encerramento
     def closeEvent(self, event) -> None:
         if self._active_ids():
-            ans = QMessageBox.question(self, APP_NAME, "Há downloads em andamento. Cancelar tudo e sair?")
+            ans = QMessageBox.question(self, APP_NAME, tr("Há downloads em andamento. Cancelar tudo e sair?"))
             if ans != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
@@ -867,6 +1200,7 @@ class MainWindow(QMainWindow):
         self.dl_pool.waitForDone(6000)
         self.ex_pool.waitForDone(2000)
         self.thumbs.shutdown()
+        self.youtube_page.shutdown()
         self.cfg.save()
         self.db.close()
         super().closeEvent(event)

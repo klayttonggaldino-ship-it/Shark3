@@ -9,6 +9,7 @@ import subprocess
 import unicodedata
 from pathlib import Path
 
+from .i18n import tr
 from .paths import BIN_DIRS
 
 _NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -31,9 +32,9 @@ def quality_options(fmt: str) -> list[tuple[str, str]]:
     """Lista [(valor, rótulo)] das qualidades disponíveis para o formato."""
     f = FORMATS.get(fmt, FORMATS["mp3"])
     if fmt == "best":
-        return [("", "Qualidade original do YouTube")]
+        return [("", tr("Qualidade original do YouTube"))]
     if not f["bitrates"]:
-        return [("", "Sem perdas")]
+        return [("", tr("Sem perdas"))]
     opts = [(str(b), f"{b} kbps") for b in reversed(f["bitrates"])]
     if f["vbr"]:
         opts += MP3_VBR

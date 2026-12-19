@@ -19,7 +19,7 @@ from PySide6.QtCore import QLockFile  # noqa: E402
 from PySide6.QtGui import QIcon  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
-from app import theme  # noqa: E402
+from app import i18n, theme  # noqa: E402
 from app.config import Config  # noqa: E402
 from app.database import Database  # noqa: E402
 from app.logsetup import setup_logging  # noqa: E402
@@ -42,6 +42,17 @@ def _install_excepthooks(log) -> None:
 
     sys.excepthook = hook
     threading.excepthook = thread_hook
+
+
+def init_language(cfg) -> str:
+    """Na primeira execução detecta e salva o idioma do sistema; depois usa o salvo."""
+    lang = i18n.normalize_language(cfg.get("language"))
+    if not lang:
+        lang = i18n.detect_system_language()
+        cfg["language"] = lang
+        cfg.save()
+    i18n.set_language(lang)
+    return lang
 
 
 def _purge_tmp() -> None:
@@ -86,6 +97,7 @@ def main() -> int:
     theme.install(app)
     _purge_tmp()
     cfg = Config()
+    init_language(cfg)
     db = Database(DB_PATH)
     win = MainWindow(cfg, db, bridge)
     win.show()

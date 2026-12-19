@@ -181,6 +181,12 @@ ev5 = run_task("src.webm", {"format": "mp3", "organize": "playlist"}, "Música: 
 p5 = ev5.get("finished", "")
 check(p5.endswith(os.path.join("Minha Lista", "007 - Música - ao vivo.mp3")), f"subpasta + prefixo + nome limpo ({Path(p5).name})")
 
+plan_mix = workers.plan_output(
+    {"title": "Faixa do Mix", "channel": "Canal", "index": 7, "group_title": "Mix: Teste",
+     "group_kind": "mix", "group_total": 50},
+    {**DEFAULTS, "download_dir": str(out), "organize": "playlist", "number_prefix": True})
+check(plan_mix["stem"] == "07 - Faixa do Mix", f"Mix também recebe o prefixo no nome ({plan_mix['stem']})")
+
 leftover = [p.name for p in out.rglob("*") if p.suffix in (".webp", ".jpg", ".part") or ".converting." in p.name]
 check(not leftover, f"sem arquivos temporários sobrando {leftover}")
 

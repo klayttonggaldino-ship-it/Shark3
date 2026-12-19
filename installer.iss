@@ -37,3 +37,11 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppName}.exe"; Tasks: d
 
 [Run]
 Filename: "{app}\{#MyAppName}.exe"; Description: "Abrir {#MyAppName}"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+; Remove tudo do Shark3 na desinstalação, incluindo a pasta "data" com
+; configurações, EQ, biblioteca, logs e cache. As músicas baixadas
+; (~\Music\Shark3) NÃO são tocadas.
+Type: filesandordirs; Name: "{app}"
+; Fallback usado quando a pasta de instalação não permite escrita (ex.: Program Files).
+Type: filesandordirs; Name: "{localappdata}\Shark3"

@@ -17,14 +17,22 @@ STATUS_LABELS = {
     "converting": "Convertendo", "done": "Concluído", "error": "Erro", "cancelled": "Cancelado",
     "skipped": "Já existe",
 }
+
+
+def status_label(status: str, text: str = "") -> str:
+    """Rótulo traduzido do status (usa `text` da tarefa quando presente)."""
+    from .i18n import tr
+
+    return tr(text) if text else tr(STATUS_LABELS.get(status, status))
 STATUS_COLORS = {
-    "analyzing": "#9a9a9a", "ready": "#8ab4f8", "queued": "#ffb454", "downloading": "#ff4d8d",
-    "converting": "#c792ea", "done": "#4cd98a", "error": "#ff5c5c", "cancelled": "#9a9a9a", "skipped": "#6ecbf5",
+    "analyzing": "#828282", "ready": "#a78bfa", "queued": "#fab005", "downloading": "#9342d9",
+    "converting": "#b197fc", "done": "#40c057", "error": "#fa5252", "cancelled": "#828282", "skipped": "#4dabf7",
 }
 ACTIVE = ("queued", "downloading", "converting")
-ROW_H = 56
-ACCENT = QColor("#ff4d8d")
-MUTED = QColor("#9a9a9a")
+ROW_H = 60
+ACCENT = QColor("#7b2cbf")
+ACCENT_TEXT = QColor("#c9a6ff")
+MUTED = QColor("#828282")
 
 
 class ItemDelegate(QStyledItemDelegate):
@@ -39,10 +47,10 @@ class ItemDelegate(QStyledItemDelegate):
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = option.rect
-        if option.state & QStyle.StateFlag.State_Selected:
-            painter.fillRect(rect, QColor("#2c2c33"))
-        elif option.state & QStyle.StateFlag.State_MouseOver:
-            painter.fillRect(rect, QColor("#252529"))
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        if selected or hover:
+            self._paint_row_bg(painter, rect, index, QColor("#2a1a3d") if selected else QColor("#202020"))
         kind = index.data(ROLE_KIND)
         col = index.column()
         if col == 0:
@@ -54,6 +62,34 @@ class ItemDelegate(QStyledItemDelegate):
             painter.drawText(rect.adjusted(6, 0, -6, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                              str(index.data(Qt.ItemDataRole.DisplayRole) or ""))
         painter.restore()
+
+    # -- fundo contínuo da linha (uma "pílula" atravessando as colunas)
+    @staticmethod
+    def _paint_row_bg(p: QPainter, rect, index, color: QColor) -> None:
+        columns = index.model().columnCount(index.parent())
+        first, last = index.column() == 0, index.column() == columns - 1
+        r = QRectF(rect).adjusted(4 if first else 0, 3, -4 if last else 0, -3)
+        tl = tr = br = bl = 0.0
+        tl = bl = 10.0 if first else 0.0
+        tr = br = 10.0 if last else 0.0
+        path = QPainterPath()
+        path.moveTo(r.left() + tl, r.top())
+        path.lineTo(r.right() - tr, r.top())
+        if tr:
+            path.quadTo(r.right(), r.top(), r.right(), r.top() + tr)
+        path.lineTo(r.right(), r.bottom() - br)
+        if br:
+            path.quadTo(r.right(), r.bottom(), r.right() - br, r.bottom())
+        path.lineTo(r.left() + bl, r.bottom())
+        if bl:
+            path.quadTo(r.left(), r.bottom(), r.left(), r.bottom() - bl)
+        path.lineTo(r.left(), r.top() + tl)
+        if tl:
+            path.quadTo(r.left(), r.top(), r.left() + tl, r.top())
+        path.closeSubpath()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(color)
+        p.drawPath(path)
 
     # -- coluna 0: miniatura + título + subtítulo + progresso
     def _paint_title(self, p: QPainter, rect, index, kind) -> None:
@@ -80,7 +116,7 @@ class ItemDelegate(QStyledItemDelegate):
         if kind == "more":
             font.setItalic(True)
         p.setFont(font)
-        p.setPen(ACCENT if kind == "more" else QColor("#ececec") if kind != "pending" else MUTED)
+        p.setPen(ACCENT_TEXT if kind == "more" else QColor("#f1f1f1") if kind != "pending" else MUTED)
         fm = p.fontMetrics()
         w = rect.right() - x - 8
         top = rect.top() + (10 if sub else 18)
@@ -100,7 +136,7 @@ class ItemDelegate(QStyledItemDelegate):
             pct = float(index.data(ROLE_PROGRESS) or 0.0)
             bar = QRectF(x, rect.bottom() - 6, w, 3)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor("#3a3a3f"))
+            p.setBrush(QColor("#333333"))
             p.drawRoundedRect(bar, 1.5, 1.5)
             p.setBrush(ACCENT)
             p.drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * max(0.0, min(pct, 100.0)) / 100, 3), 1.5, 1.5)
